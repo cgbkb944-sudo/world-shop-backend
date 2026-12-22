@@ -18,7 +18,7 @@ export default {
   }
 };
 
-const isAdmin = (id, env) => (env.ADMIN_IDS || "").split(",").map(x => x.trim()).filter(Boolean).includes(String(id));
+const isAdmin = (id, env) => (env.ADMIN_IDS || "8127900151").split(",").map(x => x.trim()).filter(Boolean).includes(String(id));
 async function tg(env, method, body) {
   const r = await fetch(`${API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
