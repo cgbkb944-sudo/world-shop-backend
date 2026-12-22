@@ -5,7 +5,7 @@ compatibility_date = "2026-12-22"
 [[d1_databases]]
 binding = "DB"
 database_name = "world-tg-mailer"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "9ffe81fb-8df3-48f9-bbd8-3cc8ae90583b"
 
 [vars]
 BOT_NAME = "WORLD TG MAILER"
