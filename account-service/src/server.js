@@ -1,25 +1,25 @@
 "use strict";
 const express = require("express");
 const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
-const Database = require("better-sqlite3");
 const QRCode = require("qrcode");
 const { TelegramClient } = require("telegram");
 const { StringSession } = require("telegram/sessions");
 
 const PORT = Number(process.env.PORT || 8788);
-const API_ID = Number(process.env.TELEGRAM_API_ID || 0);
-const API_HASH = process.env.TELEGRAM_API_HASH || "";
+const API_ID = Number(process.env.TELEGRAM_API_ID || process.env.API_ID || 0);
+const API_HASH = process.env.TELEGRAM_API_HASH || process.env.API_HASH || "";
 const API_SECRET = process.env.ACCOUNT_SERVICE_SECRET || "";
-const DB_PATH = process.env.DB_PATH || path.join(process.cwd(), "data", "accounts.sqlite");
+const D1_API_URL = process.env.D1_API_URL || "";
+const D1_API_SECRET = process.env.D1_API_SECRET || "";
 const KEY = Buffer.from(process.env.SESSION_ENCRYPTION_KEY || "", "base64");
-const CONFIGURED = Boolean(API_ID && API_HASH && API_SECRET && KEY.length === 32);
+const CONFIGURED = Boolean(API_ID && API_HASH && API_SECRET && KEY.length === 32 && D1_API_URL && D1_API_SECRET);
 
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-const db = new Database(DB_PATH);
-db.pragma("journal_mode = WAL");
-db.exec("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, label TEXT NOT NULL, session_enc TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at TEXT); CREATE TABLE IF NOT EXISTS chat_sends (chat_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, sent_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS chat_sends_v2 (account_id TEXT NOT NULL, chat_id TEXT NOT NULL, sent_at INTEGER NOT NULL, PRIMARY KEY(account_id, chat_id));");
+async function dbCall(action, data = {}) {
+  const response = await fetch(D1_API_URL.replace(/\\/$/, "") + "/db", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + D1_API_SECRET }, body: JSON.stringify({ action, ...data }) });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "database_request_failed");
+  return payload.result;
+}
 
 const app = express();
 app.disable("x-powered-by");
@@ -47,10 +47,10 @@ function decrypt(value) {
 function makeClient(session = "") {
   return new TelegramClient(new StringSession(session), API_ID, API_HASH, { connectionRetries: 3, requestRetries: 1, autoReconnect: true });
 }
-function saveAccount(client, user) {
+async function saveAccount(client, user) {
   const accountId = crypto.randomUUID();
   const label = [user.username ? "@" + user.username : null, user.firstName, user.lastName].filter(Boolean).join(" ") || String(user.id);
-  db.prepare("INSERT INTO accounts(id,label,session_enc) VALUES(?,?,?)").run(accountId, label, encrypt(client.session.save()));
+  await dbCall("account_insert", { id: accountId, label, session_enc: encrypt(client.session.save()) });
   return { accountId, label };
 }
 function safeError(error) {
@@ -58,13 +58,13 @@ function safeError(error) {
   return message.replace(/\s+/g, " ").slice(0, 180);
 }
 async function withClient(accountId, fn) {
-  const row = db.prepare("SELECT session_enc FROM accounts WHERE id=?").get(accountId);
+  const row = await dbCall("account_get", { id: accountId });
   if (!row) throw Object.assign(new Error("account_not_found"), { status: 404 });
   const client = makeClient(decrypt(row.session_enc));
   await client.connect();
   try {
     if (!await client.checkAuthorization()) throw new Error("telegram_session_expired");
-    db.prepare("UPDATE accounts SET last_used_at=CURRENT_TIMESTAMP WHERE id=?").run(accountId);
+    await dbCall("account_touch", { id: accountId });
     return await fn(client);
   } finally { await client.disconnect().catch(() => {}); }
 }
@@ -101,7 +101,7 @@ app.post("/v1/connect", (req, res) => {
         },
         onError: async error => { entry.error = error.message; return true; }
       });
-      const saved = saveAccount(client, user || await client.getMe());
+      const saved = await saveAccount(client, user || await client.getMe());
       entry.status = "connected";
       entry.accountId = saved.accountId;
       entry.label = saved.label;
@@ -143,7 +143,7 @@ app.post("/v1/connect/:id/code", async (req, res) => {
   if (!/^\d{4,8}$/.test(code)) return res.status(400).json({ error: "invalid_code_format" });
   try {
     const user = await p.client.signIn({ phoneNumber: p.phoneNumber, phoneCodeHash: p.phoneCodeHash, phoneCode: code });
-    const saved = saveAccount(p.client, user || await p.client.getMe());
+    const saved = await saveAccount(p.client, user || await p.client.getMe());
     p.status = "connected";
     p.accountId = saved.accountId;
     p.label = saved.label;
@@ -205,7 +205,7 @@ app.delete("/v1/connect/:id", async (req, res) => {
   res.json({ cancelled: true });
 });
 
-app.get("/v1/accounts", (req, res) => res.json({ accounts: db.prepare("SELECT id,label,created_at,last_used_at FROM accounts ORDER BY created_at DESC").all() }));
+app.get("/v1/accounts", async (req, res, next) => { try { res.json({ accounts: await dbCall("account_list") }); } catch (e) { next(e); } });
 app.get("/v1/accounts/:id/chats", async (req, res, next) => {
   try {
     const chats = await withClient(req.params.id, async client => (await client.getDialogs({ limit: 200 })).map(normalizeChat).filter(Boolean));
@@ -226,11 +226,11 @@ app.post("/v1/accounts/:id/broadcast", async (req, res, next) => {
       for (const chatId of uniqueIds) {
         const dialog = allowed.get(chatId);
         if (!dialog) { report.push({ chatId, status: "skipped", reason: "not_a_group_or_channel_in_this_account" }); continue; }
-        const previous = db.prepare("SELECT sent_at FROM chat_sends_v2 WHERE account_id=? AND chat_id=?").get(req.params.id, chatId);
+        const previous = await dbCall("cooldown_get", { account_id: req.params.id, chat_id: chatId });
         if (previous && Date.now() - previous.sent_at < 86400000) { report.push({ chatId, status: "skipped", reason: "24h_safety_cooldown" }); continue; }
         try {
           await client.sendMessage(dialog.entity, { message: message.trim() });
-          db.prepare("INSERT INTO chat_sends_v2(account_id,chat_id,sent_at) VALUES(?,?,?) ON CONFLICT(account_id,chat_id) DO UPDATE SET sent_at=excluded.sent_at").run(req.params.id, chatId, Date.now());
+          await dbCall("cooldown_set", { account_id: req.params.id, chat_id: chatId, sent_at: Date.now() });
           report.push({ chatId, status: "sent" });
           await new Promise(resolve => setTimeout(resolve, 3000));
         } catch (error) {
@@ -247,10 +247,8 @@ app.post("/v1/accounts/:id/broadcast", async (req, res, next) => {
 app.delete("/v1/accounts/:id", async (req, res, next) => {
   try {
     // Remove the encrypted local session; the account owner must also revoke this device in Telegram Settings > Devices.
-    db.prepare("DELETE FROM chat_sends WHERE account_id=?").run(req.params.id);
-    db.prepare("DELETE FROM chat_sends_v2 WHERE account_id=?").run(req.params.id);
-    const result = db.prepare("DELETE FROM accounts WHERE id=?").run(req.params.id);
-    if (!result.changes) return res.status(404).json({ error: "account_not_found" });
+    const result = await dbCall("account_delete", { id: req.params.id });
+    if (!result || !result.meta || result.meta.changes === 0) return res.status(404).json({ error: "account_not_found" });
     res.json({ disconnected: true, note: "Local session deleted. Also remove the device in Telegram Settings > Devices." });
   } catch (e) { next(e); }
 });
