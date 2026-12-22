@@ -5,20 +5,20 @@ A separate Node.js service for user-authorized Telegram user-account sessions. I
 ## MVP included
 - Phone-number login using Telegram's one-time code, with QR login retained as an alternative. Enter the code only in the authenticated HTTPS service; never send it to ChatGPT or a bot.
 - Optional Telegram 2-step verification password is submitted only to this authenticated HTTPS service, never to the bot or ChatGPT.
-- Encrypted-at-rest MTProto session storage using AES-256-GCM.
+- Encrypted-at-rest MTProto session storage using AES-256-GCM, with account records and send cooldowns stored in a dedicated Cloudflare D1 database.
 - List the connected account's groups and channels.
 - Explicitly selected group/channel text broadcast; max 20 destinations per request, 3-second spacing, 24-hour per-chat cooldown.
 - Stops on Telegram FloodWait and write restrictions; no account rotation, retries around limits, scraping, or unsolicited private messages.
 - Delete the local session; also revoke the device in Telegram Settings > Devices.
 
 ## Deployment
-The separate Render Web Service is configured for this branch with Root Directory `account-service`, Build Command `npm install`, Start Command `npm start`, and health check `/health`. The current Render instance is on the Free plan and has ephemeral local storage. **Do not connect a Telegram account until a persistent disk is attached at `/var/data` and `DB_PATH=/var/data/accounts.sqlite` is configured**, otherwise encrypted sessions can disappear on restart or redeploy. Attaching persistent storage requires a paid Render instance. Do not reuse the WORLD TG SHOP database.
+The separate Render Web Service is configured for this branch with Root Directory `account-service`, Build Command `npm install`, Start Command `npm start`, and health check `/health`. The Render service uses a separate Cloudflare D1 database through the `world-tg-mailer-db` Worker. Do not reuse any WORLD TG SHOP database. Configure `D1_API_URL` to the Worker URL and ensure the Worker has a private `DB_SECRET` binding matching the Render `ACCOUNT_SERVICE_SECRET`.
 
 Required environment variables:
 - TELEGRAM_API_ID and TELEGRAM_API_HASH from https://my.telegram.org/apps (keep API hash secret).
 - ACCOUNT_SERVICE_SECRET: long random bearer secret used by the private management client.
 - SESSION_ENCRYPTION_KEY: base64 encoding of exactly 32 random bytes. Generate with openssl rand -base64 32.
-- DB_PATH: persistent disk path; recommended /var/data/accounts.sqlite.
+- D1_API_URL: private D1 bridge Worker URL.
 - PORT: supplied by Render.
 
 Do not put secrets in GitHub, Telegram messages, browser JavaScript, or logs. Restrict service access to an authenticated private admin interface; never expose the bearer secret in a public Mini App.
