@@ -1,0 +1,11 @@
+name = "world-tg-mailer"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "world-tg-mailer"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+BOT_NAME = "WORLD TG MAILER"
