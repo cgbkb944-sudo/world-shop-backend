@@ -1,6 +1,16 @@
 const API = "https://api.telegram.org";
 
 export default {
+  async scheduled(controller, env, ctx) {
+    if (!env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET || !env.DB) return;
+    const marker = await env.DB.prepare("SELECT state FROM admin_state WHERE admin_id='__webhook_setup__'").first();
+    if (marker?.state === "registered") return;
+    const webhookUrl = "https://world-tg-mailer.worldtgshop.workers.dev";
+    await tg(env, "setWebhook", { url: webhookUrl, secret_token: env.WEBHOOK_SECRET, allowed_updates: ["message"] });
+    const info = await tg(env, "getWebhookInfo", {});
+    if (info.url !== webhookUrl) throw new Error("Telegram webhook URL verification failed");
+    await env.DB.prepare("INSERT INTO admin_state(admin_id,state,updated_at) VALUES('__webhook_setup__','registered',CURRENT_TIMESTAMP) ON CONFLICT(admin_id) DO UPDATE SET state='registered',updated_at=CURRENT_TIMESTAMP").run();
+  },
   async fetch(request, env) {
     if (request.method === "GET") {
       return Response.json({
