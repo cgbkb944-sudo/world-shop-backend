@@ -2,8 +2,15 @@ const API = "https://api.telegram.org";
 
 export default {
   async fetch(request, env) {
-    if (request.method === "GET") return new Response("WORLD TG MAILER is running", { status: 200 });
+    if (request.method === "GET") {
+      return Response.json({
+        service: "WORLD TG MAILER",
+        status: env.TELEGRAM_BOT_TOKEN ? "configured" : "waiting_for_telegram_token",
+        database: Boolean(env.DB)
+      });
+    }
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+    if (!env.TELEGRAM_BOT_TOKEN) return new Response("Telegram bot token is not configured", { status: 503 });
     const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
     if (env.WEBHOOK_SECRET && secret !== env.WEBHOOK_SECRET) return new Response("Forbidden", { status: 403 });
     let update;
@@ -32,7 +39,7 @@ async function say(env, chat_id, text, extra = {}) {
 }
 async function handleMessage(m, env) {
   const id = String(m.chat.id), from = m.from || {}, text = (m.text || "").trim();
-  const cmd = text.split(/\\s+/)[0].split("@")[0].toLowerCase();
+  const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (cmd === "/start") {
     await env.DB.prepare(`INSERT INTO subscribers(chat_id,username,first_name,status,updated_at)
