@@ -1,0 +1,1 @@
+{"name":"world-tg-mailer-account-service","version":"0.1.0","private":true,"main":"src/server.js","scripts":{"start":"node src/server.js"},"engines":{"node":">=20"},"dependencies":{"better-sqlite3":"^11.8.1","express":"^4.21.2","qrcode":"^1.5.4","telegram":"^2.26.22"}}
