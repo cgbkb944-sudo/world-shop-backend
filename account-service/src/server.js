@@ -14,7 +14,7 @@ const API_HASH = process.env.TELEGRAM_API_HASH || "";
 const API_SECRET = process.env.ACCOUNT_SERVICE_SECRET || "";
 const DB_PATH = process.env.DB_PATH || path.join(process.cwd(), "data", "accounts.sqlite");
 const KEY = Buffer.from(process.env.SESSION_ENCRYPTION_KEY || "", "base64");
-if (!API_ID || !API_HASH || !API_SECRET || KEY.length !== 32) throw new Error("Missing Telegram credentials or 32-byte SESSION_ENCRYPTION_KEY");
+const CONFIGURED = Boolean(API_ID && API_HASH && API_SECRET && KEY.length === 32);
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const db = new Database(DB_PATH);
@@ -30,7 +30,7 @@ function auth(req, res, next) {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: "unauthorized" });
   next();
 }
-app.use("/v1", auth);
+app.use("/v1", (req, res, next) => { if (!CONFIGURED) return res.status(503).json({ error: "service_waiting_for_secrets" }); auth(req, res, next); });
 
 function encrypt(plain) {
   const iv = crypto.randomBytes(12);
@@ -174,7 +174,7 @@ app.delete("/v1/accounts/:id", async (req, res, next) => {
     res.json({ disconnected: true, note: "Local session deleted. Also remove the device in Telegram Settings > Devices." });
   } catch (e) { next(e); }
 });
-app.get("/health", (_req, res) => res.json({ service: "WORLD TG MAILER ACCOUNT CONNECTOR", status: "ok" }));
+app.get("/health", (_req, res) => res.json({ service: "WORLD TG MAILER ACCOUNT CONNECTOR", status: CONFIGURED ? "configured" : "waiting_for_secrets" }));
 app.use((err, _req, res, _next) => {
   const status = Number(err.status || 500);
   if (status >= 500) console.error("account-service error:", err.message);
