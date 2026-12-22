@@ -10,7 +10,7 @@ const API_ID = Number(process.env.TELEGRAM_API_ID || process.env.API_ID || 0);
 const API_HASH = process.env.TELEGRAM_API_HASH || process.env.API_HASH || "";
 const API_SECRET = process.env.ACCOUNT_SERVICE_SECRET || "";
 const D1_API_URL = process.env.D1_API_URL || "";
-const D1_API_SECRET = process.env.D1_API_SECRET || "";
+const D1_API_SECRET = process.env.D1_API_SECRET || API_SECRET;
 const KEY = Buffer.from(process.env.SESSION_ENCRYPTION_KEY || "", "base64");
 const CONFIGURED = Boolean(API_ID && API_HASH && API_SECRET && KEY.length === 32 && D1_API_URL && D1_API_SECRET);
 
