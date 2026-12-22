@@ -19,7 +19,7 @@ if (!API_ID || !API_HASH || !API_SECRET || KEY.length !== 32) throw new Error("M
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
-db.exec("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, label TEXT NOT NULL, session_enc TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at TEXT); CREATE TABLE IF NOT EXISTS chat_sends (account_id TEXT NOT NULL, chat_id TEXT NOT NULL, sent_at INTEGER NOT NULL, PRIMARY KEY(account_id, chat_id));");
+db.exec("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, label TEXT NOT NULL, session_enc TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at TEXT); CREATE TABLE IF NOT EXISTS chat_sends (chat_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, sent_at INTEGER NOT NULL);");
 
 const app = express();
 app.disable("x-powered-by");
@@ -147,11 +147,11 @@ app.post("/v1/accounts/:id/broadcast", async (req, res, next) => {
       for (const chatId of uniqueIds) {
         const dialog = allowed.get(chatId);
         if (!dialog) { report.push({ chatId, status: "skipped", reason: "not_a_group_or_channel_in_this_account" }); continue; }
-        const previous = db.prepare("SELECT sent_at FROM chat_sends WHERE account_id=? AND chat_id=?").get(req.params.id, chatId);
+        const previous = db.prepare("SELECT sent_at FROM chat_sends WHERE chat_id=?").get(chatId);
         if (previous && Date.now() - previous.sent_at < 86400000) { report.push({ chatId, status: "skipped", reason: "24h_safety_cooldown" }); continue; }
         try {
           await client.sendMessage(dialog.entity, { message: message.trim() });
-          db.prepare("INSERT INTO chat_sends(account_id,chat_id,sent_at) VALUES(?,?,?) ON CONFLICT(account_id,chat_id) DO UPDATE SET sent_at=excluded.sent_at").run(req.params.id, chatId, Date.now());
+          db.prepare("INSERT INTO chat_sends(chat_id,account_id,sent_at) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET account_id=excluded.account_id,sent_at=excluded.sent_at").run(chatId, req.params.id, Date.now());
           report.push({ chatId, status: "sent" });
           await new Promise(resolve => setTimeout(resolve, 3000));
         } catch (error) {
@@ -167,7 +167,7 @@ app.post("/v1/accounts/:id/broadcast", async (req, res, next) => {
 });
 app.delete("/v1/accounts/:id", async (req, res, next) => {
   try {
-    await withClient(req.params.id, async client => { await client.invoke({ _: "auth.logOut" }); }).catch(() => {});
+    // Remove the encrypted local session; the account owner must also revoke this device in Telegram Settings > Devices.
     db.prepare("DELETE FROM chat_sends WHERE account_id=?").run(req.params.id);
     const result = db.prepare("DELETE FROM accounts WHERE id=?").run(req.params.id);
     if (!result.changes) return res.status(404).json({ error: "account_not_found" });
