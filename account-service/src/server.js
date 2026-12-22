@@ -254,6 +254,41 @@ app.delete("/v1/accounts/:id", async (req, res, next) => {
     res.json({ disconnected: true, note: "Local session deleted. Also remove the device in Telegram Settings > Devices." });
   } catch (e) { next(e); }
 });
+app.get("/", (_req, res) => {
+  res.type("html").send(`<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Telegram Mailer</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#08111f;color:#e8f1ff;font:15px system-ui,Arial,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 60px}.brand{font-size:24px;font-weight:800;letter-spacing:.3px}.muted{color:#8fa4bf}.panel{background:#101d30;border:1px solid #203653;border-radius:16px;padding:18px;margin:16px 0}
+h2{font-size:18px;margin:0 0 12px}input,textarea,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #304b6d;background:#0a1728;color:#e8f1ff;width:100%;margin:6px 0}
+button{background:#087fbd;border:0;font-weight:700;cursor:pointer}button.secondary{background:#203653}button:disabled{opacity:.5}
+.chat{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #203653}.chat input{width:auto}.status{padding:10px;border-radius:10px;background:#0a1728;margin-top:10px;white-space:pre-wrap}.hidden{display:none}.row{display:flex;gap:8px}.row>*{flex:1}
+</style></head><body><main>
+<div class="brand">WORLD TG MAILER</div><div class="muted">Подключение личного Telegram-аккаунта и отправка в выбранные группы</div>
+<section class="panel" id="auth"><h2>Доступ владельца</h2><input id="token" type="password" placeholder="Ключ доступа сервиса"><button id="login">Войти</button><div class="muted">Ключ хранится только в этой вкладке браузера.</div></section>
+<div id="app" class="hidden">
+<section class="panel"><h2>1. Подключить Telegram по номеру</h2><input id="phone" placeholder="+375XXXXXXXXX" inputmode="tel"><button id="start">Получить код Telegram</button><div id="codebox" class="hidden"><input id="code" placeholder="Код из Telegram" inputmode="numeric"><button id="submitcode">Подтвердить код</button></div><div id="passbox" class="hidden"><input id="password" type="password" placeholder="Пароль двухэтапной проверки"><button id="submitpass">Подтвердить пароль</button></div><div id="connectstatus" class="status">Ожидание подключения.</div></section>
+<section class="panel"><h2>2. Подключённые аккаунты</h2><button class="secondary" id="refresh">Обновить аккаунты</button><div id="accounts"></div></section>
+<section class="panel"><h2>3. Выбрать группы и каналы</h2><div class="muted">Показываются только группы и каналы, где подключённый аккаунт состоит. Личные сообщения не поддерживаются.</div><div id="chats"></div></section>
+<section class="panel"><h2>4. Сообщение</h2><textarea id="message" rows="5" maxlength="4096" placeholder="Текст сообщения (до 4096 символов)"></textarea><label><input id="consent" type="checkbox" style="width:auto"> Подтверждаю, что получатели согласились получать такие сообщения и правила чатов это разрешают.</label><button id="send">Отправить в выбранные чаты</button><div id="result" class="status">Отправка ещё не запускалась.</div></section>
+</div></main>
+<script>
+let key=sessionStorage.getItem("mailer_key")||"", currentConnect="", currentAccount="";
+const el=id=>document.getElementById(id);
+async function api(path,opts={}){const r=await fetch("/v1"+path,{...opts,headers:{"Content-Type":"application/json","Authorization":"Bearer "+key,...(opts.headers||{})}});const d=await r.json().catch(()=>({error:"bad_response"}));if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d}
+function status(id,msg){el(id).textContent=msg}
+async function loadAccounts(){const d=await api("/accounts");el("accounts").replaceChildren();d.accounts.forEach(a=>{const b=document.createElement("button");b.className="secondary";b.textContent=a.label+" — открыть чаты";b.onclick=()=>loadChats(a.id);el("accounts").append(b)})}
+async function loadChats(id){currentAccount=id;status("result","Аккаунт выбран. Загрузка чатов…");const d=await api("/accounts/"+encodeURIComponent(id)+"/chats");el("chats").replaceChildren();d.chats.forEach(c=>{const lab=document.createElement("label");lab.className="chat";const cb=document.createElement("input");cb.type="checkbox";cb.value=c.id;cb.style.width="auto";const span=document.createElement("span");span.textContent=c.title+" ("+c.kind+")";lab.append(cb,span);el("chats").append(lab)});status("result","Загружено чатов: "+d.chats.length+". Выбери не более 20.") }
+el("login").onclick=async()=>{key=el("token").value.trim();try{await loadAccounts();sessionStorage.setItem("mailer_key",key);el("auth").classList.add("hidden");el("app").classList.remove("hidden")}catch(e){status("connectstatus","Ошибка доступа: "+e.message)}};
+if(key){el("token").value=key;el("login").click()}
+el("refresh").onclick=()=>loadAccounts().catch(e=>status("result",e.message));
+el("start").onclick=async()=>{try{const d=await api("/connect/phone",{method:"POST",body:JSON.stringify({phoneNumber:el("phone").value.trim()})});currentConnect=d.connectId;status("connectstatus","Запрос кода отправлен. Ожидаю ответ Telegram…");pollConnect()}catch(e){status("connectstatus",e.message)}};
+async function pollConnect(){for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,2000));try{const d=await api("/connect/"+currentConnect);status("connectstatus","Статус: "+d.status+(d.error?"\n"+d.error:""));if(d.status==="waiting_for_code"){el("codebox").classList.remove("hidden");return}if(d.status==="waiting_for_2fa"){el("passbox").classList.remove("hidden");return}if(d.status==="connected"){await loadAccounts();return}if(d.status==="failed")return}catch(e){status("connectstatus",e.message);return}}status("connectstatus","Время ожидания истекло. Запусти подключение заново.")}
+el("submitcode").onclick=async()=>{try{const d=await api("/connect/"+currentConnect+"/code",{method:"POST",body:JSON.stringify({code:el("code").value.trim()})});status("connectstatus",d.status);if(d.status==="waiting_for_2fa"){el("passbox").classList.remove("hidden");return}await loadAccounts()}catch(e){status("connectstatus",e.message)}};
+el("submitpass").onclick=async()=>{try{const d=await api("/connect/"+currentConnect+"/password",{method:"POST",body:JSON.stringify({password:el("password").value})});el("password").value="";status("connectstatus",d.status||"Пароль принят");await loadAccounts()}catch(e){status("connectstatus",e.message)}};
+el("send").onclick=async()=>{const ids=[...el("chats").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);if(!currentAccount)return status("result","Сначала выбери аккаунт.");if(ids.length<1||ids.length>20)return status("result","Выбери от 1 до 20 чатов.");if(!el("message").value.trim())return status("result","Введи текст сообщения.");if(!el("consent").checked)return status("result","Подтверди согласие получателей.");el("send").disabled=true;try{const d=await api("/accounts/"+encodeURIComponent(currentAccount)+"/broadcast",{method:"POST",body:JSON.stringify({chatIds:ids,message:el("message").value,recipientsConsented:true})});status("result","Успешно отправлено: "+d.sent+"\n"+JSON.stringify(d.results,null,2))}catch(e){status("result",e.message)}finally{el("send").disabled=false}};
+</script></body></html>`);
+});
 app.get("/health", (_req, res) => res.json({ service: "WORLD TG MAILER ACCOUNT CONNECTOR", status: CONFIGURED ? "configured" : "waiting_for_secrets" }));
 app.use((err, _req, res, _next) => {
   const status = Number(err.status || 500);
