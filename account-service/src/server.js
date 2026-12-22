@@ -15,7 +15,7 @@ const KEY = Buffer.from(process.env.SESSION_ENCRYPTION_KEY || "", "base64");
 const CONFIGURED = Boolean(API_ID && API_HASH && API_SECRET && KEY.length === 32 && D1_API_URL && D1_API_SECRET);
 
 async function dbCall(action, data = {}) {
-  const response = await fetch(D1_API_URL.replace(/\/$/, "") + "/db", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + D1_API_SECRET }, body: JSON.stringify({ action, ...data }) });
+  const response = await fetch((D1_API_URL.endsWith("/") ? D1_API_URL.slice(0, -1) : D1_API_URL) + "/db", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + D1_API_SECRET }, body: JSON.stringify({ action, ...data }) });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || "database_request_failed");
   return payload.result;
