@@ -179,7 +179,7 @@ app.post("/v1/connect/:id/password", async (req, res) => {
   if (p.mode === "phone") {
     try {
       const user = await p.client.signInWithPassword({ apiId: API_ID, apiHash: API_HASH }, { password: async () => req.body.password });
-      const saved = saveAccount(p.client, user || await p.client.getMe());
+      const saved = await saveAccount(p.client, user || await p.client.getMe());
       p.status = "connected";
       p.accountId = saved.accountId;
       p.label = saved.label;
@@ -263,7 +263,7 @@ button{background:#087fbd;border:0;font-weight:700;cursor:pointer}button.seconda
 .chat{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #203653}.chat input{width:auto}.status{padding:10px;border-radius:10px;background:#0a1728;margin-top:10px;white-space:pre-wrap}.hidden{display:none}.row{display:flex;gap:8px}.row>*{flex:1}
 </style></head><body><main>
 <div class="brand">WORLD TG MAILER</div><div class="muted">Подключение личного Telegram-аккаунта и отправка в выбранные группы</div>
-<section class="panel" id="auth"><h2>Доступ владельца</h2><input id="token" type="password" placeholder="Ключ доступа сервиса"><button id="login">Войти</button><div class="muted">Ключ хранится только в этой вкладке браузера.</div></section>
+<section class="panel" id="auth"><h2>Доступ владельца</h2><input id="token" type="password" placeholder="Ключ доступа сервиса" autocomplete="current-password"><button id="login" type="button">Войти</button><div id="authstatus" class="status" role="status" aria-live="polite">Введи ключ доступа и нажми «Войти».</div><div class="muted">Ключ хранится только в этой вкладке браузера.</div></section>
 <div id="app" class="hidden">
 <section class="panel"><h2>1. Подключить Telegram по номеру</h2><input id="phone" placeholder="+375XXXXXXXXX" inputmode="tel"><button id="start">Получить код Telegram</button><div id="codebox" class="hidden"><input id="code" placeholder="Код из Telegram" inputmode="numeric"><button id="submitcode">Подтвердить код</button></div><div id="passbox" class="hidden"><input id="password" type="password" placeholder="Пароль двухэтапной проверки"><button id="submitpass">Подтвердить пароль</button></div><div id="connectstatus" class="status">Ожидание подключения.</div></section>
 <section class="panel"><h2>2. Подключённые аккаунты</h2><button class="secondary" id="refresh">Обновить аккаунты</button><div id="accounts"></div></section>
@@ -277,7 +277,7 @@ async function api(path,opts={}){const r=await fetch("/v1"+path,{...opts,headers
 function status(id,msg){el(id).textContent=msg}
 async function loadAccounts(){const d=await api("/accounts");el("accounts").replaceChildren();d.accounts.forEach(a=>{const b=document.createElement("button");b.className="secondary";b.textContent=a.label+" — открыть чаты";b.onclick=()=>loadChats(a.id);el("accounts").append(b)})}
 async function loadChats(id){currentAccount=id;status("result","Аккаунт выбран. Загрузка чатов…");const d=await api("/accounts/"+encodeURIComponent(id)+"/chats");el("chats").replaceChildren();d.chats.forEach(c=>{const lab=document.createElement("label");lab.className="chat";const cb=document.createElement("input");cb.type="checkbox";cb.value=c.id;cb.style.width="auto";const span=document.createElement("span");span.textContent=c.title+" ("+c.kind+")";lab.append(cb,span);el("chats").append(lab)});status("result","Загружено чатов: "+d.chats.length+". Выбери не более 20.") }
-el("login").onclick=async()=>{key=el("token").value.trim();try{await loadAccounts();sessionStorage.setItem("mailer_key",key);el("auth").classList.add("hidden");el("app").classList.remove("hidden")}catch(e){status("connectstatus","Ошибка доступа: "+e.message)}};
+el("login").onclick=async()=>{key=el("token").value.trim();if(!key){status("authstatus","Введи ключ доступа.");el("token").focus();return}const button=el("login");button.disabled=true;button.textContent="Проверяю ключ…";status("authstatus","Проверяю доступ к сервису…");try{await loadAccounts();sessionStorage.setItem("mailer_key",key);el("auth").classList.add("hidden");el("app").classList.remove("hidden")}catch(e){sessionStorage.removeItem("mailer_key");status("authstatus","Не удалось войти: "+e.message+"\nПроверь ключ и подключение. Если ошибка повторится, сообщи этот текст.");}finally{button.disabled=false;button.textContent="Войти"}};
 if(key){el("token").value=key;el("login").click()}
 el("refresh").onclick=()=>loadAccounts().catch(e=>status("result",e.message));
 el("start").onclick=async()=>{try{const d=await api("/connect/phone",{method:"POST",body:JSON.stringify({phoneNumber:el("phone").value.trim()})});currentConnect=d.connectId;status("connectstatus","Запрос кода отправлен. Ожидаю ответ Telegram…");pollConnect()}catch(e){status("connectstatus",e.message)}};
