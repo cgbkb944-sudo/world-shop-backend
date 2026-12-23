@@ -130,6 +130,21 @@ app.post("/v1/connect/phone", async (req, res) => {
       entry.status = "requesting_phone_code";
       const sent = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phoneNumber);
       entry.phoneCodeHash = sent.phoneCodeHash;
+      const sentType = sent.type?.className || "unknown";
+      const nextType = sent.nextType?.className || null;
+      const deliveryLabels = {
+        SentCodeTypeApp: "Код отправлен в служебный чат Telegram на другом устройстве, где уже выполнен вход.",
+        SentCodeTypeSms: "Telegram выбрал доставку по SMS на указанный номер.",
+        SentCodeTypeCall: "Telegram выбрал голосовой звонок с кодом.",
+        SentCodeTypeFlashCall: "Telegram выбрал автоматический проверочный звонок.",
+        SentCodeTypeMissedCall: "Telegram выбрал проверочный пропущенный звонок.",
+        SentCodeTypeEmailCode: "Telegram выбрал подтверждение через электронную почту."
+      };
+      entry.deliveryType = sentType;
+      entry.nextDeliveryType = nextType;
+      entry.deliveryHint = deliveryLabels[sentType] || "Telegram принял запрос и выбрал способ доставки: " + sentType + ". Проверь активные устройства Telegram и системные SMS.";
+      if (sent.timeout) entry.deliveryHint += " Повторная попытка может быть доступна через " + sent.timeout + " сек.";
+      console.log("Telegram login code request accepted; delivery type:", sentType, "next type:", nextType || "none");
       entry.status = "waiting_for_code";
     } catch (error) {
       entry.status = "failed";
@@ -175,7 +190,7 @@ app.post("/v1/connect/:id/code", async (req, res) => {
 app.get("/v1/connect/:id", (req, res) => {
   const p = pending.get(req.params.id);
   if (!p) return res.status(404).json({ error: "connect_not_found" });
-  res.json({ status: p.status, mode: p.mode, qrUrl: p.qrUrl, qrImage: p.qrImage, accountId: p.accountId, label: p.label, error: p.error });
+  res.json({ status: p.status, mode: p.mode, qrUrl: p.qrUrl, qrImage: p.qrImage, deliveryType: p.deliveryType, nextDeliveryType: p.nextDeliveryType, deliveryHint: p.deliveryHint, accountId: p.accountId, label: p.label, error: p.error });
 });
 app.post("/v1/connect/:id/password", async (req, res) => {
   const p = pending.get(req.params.id);
@@ -288,7 +303,7 @@ el("chooseQr").onclick=()=>{el("qrMode").classList.remove("hidden");el("phoneMod
 el("choosePhone").onclick=()=>{el("phoneMode").classList.remove("hidden");el("qrMode").classList.add("hidden");status("connectstatus","Выбран вход по номеру телефона.")};
 el("startQr").onclick=async()=>{el("qrbox").classList.remove("hidden");el("qrimg").removeAttribute("src");try{const d=await api("/connect",{method:"POST",body:JSON.stringify({})});currentConnect=d.connectId;status("connectstatus","Создаю QR-код…");pollConnect()}catch(e){status("connectstatus","Не удалось создать QR-код: "+e.message)}};
 el("start").onclick=async()=>{el("codebox").classList.add("hidden");el("passbox").classList.add("hidden");try{const d=await api("/connect/phone",{method:"POST",body:JSON.stringify({phoneNumber:el("phone").value.trim()})});currentConnect=d.connectId;status("connectstatus","Запрашиваю код у Telegram…");pollConnect()}catch(e){status("connectstatus","Не удалось запросить код: "+e.message)}};
-async function pollConnect(){for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,2000));try{const d=await api("/connect/"+currentConnect);status("connectstatus","Статус: "+d.status+(d.error?"\\n"+d.error:""));if(d.qrImage){el("qrbox").classList.remove("hidden");if(el("qrimg").src!==d.qrImage)el("qrimg").src=d.qrImage}if(d.status==="waiting_for_code"){el("codebox").classList.remove("hidden");return}if(d.status==="waiting_for_2fa"){el("passbox").classList.remove("hidden");return}if(d.status==="connected"){await loadAccounts();return}if(d.status==="failed")return}catch(e){status("connectstatus","Ошибка проверки входа: "+e.message);return}}status("connectstatus","Время ожидания истекло. Запусти подключение заново.")}
+async function pollConnect(){for(let i=0;i<90;i++){await new Promise(r=>setTimeout(r,2000));try{const d=await api("/connect/"+currentConnect);status("connectstatus","Статус: "+d.status+(d.error?"\\n"+d.error:""));if(d.qrImage){el("qrbox").classList.remove("hidden");if(el("qrimg").src!==d.qrImage)el("qrimg").src=d.qrImage}if(d.status==="waiting_for_code"){el("codebox").classList.remove("hidden");if(d.deliveryHint)status("connectstatus","Статус: код запрошен.\\n"+d.deliveryHint+"\\n\\nЕсли указан Telegram App — проверь служебный чат Telegram на другом устройстве с активным входом. SMS придёт только если Telegram выбрал SMS.");return}if(d.status==="waiting_for_2fa"){el("passbox").classList.remove("hidden");return}if(d.status==="connected"){await loadAccounts();return}if(d.status==="failed")return}catch(e){status("connectstatus","Ошибка проверки входа: "+e.message);return}}status("connectstatus","Время ожидания истекло. Запусти подключение заново.")}
 el("submitcode").onclick=async()=>{try{const d=await api("/connect/"+currentConnect+"/code",{method:"POST",body:JSON.stringify({code:el("code").value.trim()})});status("connectstatus",d.status);if(d.status==="waiting_for_2fa"){el("passbox").classList.remove("hidden");return}await loadAccounts()}catch(e){status("connectstatus",e.message)}};
 el("submitpass").onclick=async()=>{try{const d=await api("/connect/"+currentConnect+"/password",{method:"POST",body:JSON.stringify({password:el("password").value})});el("password").value="";status("connectstatus",d.status||"Пароль принят");await loadAccounts()}catch(e){status("connectstatus",e.message)}};
 el("send").onclick=async()=>{const ids=[...el("chats").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);if(!currentAccount)return status("result","Сначала выбери аккаунт.");if(ids.length<1||ids.length>20)return status("result","Выбери от 1 до 20 чатов.");if(!el("message").value.trim())return status("result","Введи текст сообщения.");if(!el("consent").checked)return status("result","Подтверди согласие получателей.");el("send").disabled=true;try{const d=await api("/accounts/"+encodeURIComponent(currentAccount)+"/broadcast",{method:"POST",body:JSON.stringify({chatIds:ids,message:el("message").value,recipientsConsented:true})});status("result","Успешно отправлено: "+d.sent+"\\n"+JSON.stringify(d.results,null,2))}catch(e){status("result",e.message)}finally{el("send").disabled=false}};
