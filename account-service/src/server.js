@@ -130,8 +130,11 @@ app.post("/v1/connect/phone", async (req, res) => {
       entry.status = "requesting_phone_code";
       const sent = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phoneNumber);
       entry.phoneCodeHash = sent.phoneCodeHash;
-      const sentType = sent.type?.className || "unknown";
-      const nextType = sent.nextType?.className || null;
+      const tlName = value => value ? (value.className || value.constructor?.name || value._ || null) : null;
+      const sentType = tlName(sent.type) || "unknown";
+      const nextType = tlName(sent.nextType);
+      const typeFields = sent.type && typeof sent.type === "object" ? Object.keys(sent.type) : [];
+      const sentClass = tlName(sent);
       const deliveryLabels = {
         SentCodeTypeApp: "Код отправлен в служебный чат Telegram на другом устройстве, где уже выполнен вход.",
         SentCodeTypeSms: "Telegram выбрал доставку по SMS на указанный номер.",
@@ -144,7 +147,7 @@ app.post("/v1/connect/phone", async (req, res) => {
       entry.nextDeliveryType = nextType;
       entry.deliveryHint = deliveryLabels[sentType] || "Telegram принял запрос и выбрал способ доставки: " + sentType + ". Проверь активные устройства Telegram и системные SMS.";
       if (sent.timeout) entry.deliveryHint += " Повторная попытка может быть доступна через " + sent.timeout + " сек.";
-      console.log("Telegram login code request accepted; delivery type:", sentType, "next type:", nextType || "none");
+      console.log("Telegram login code request accepted; response class:", sentClass || "unknown", "delivery type:", sentType, "delivery constructor:", sent.type?.constructor?.name || "none", "type fields:", typeFields.join(",") || "none", "next type:", nextType || "none");
       entry.status = "waiting_for_code";
     } catch (error) {
       entry.status = "failed";
