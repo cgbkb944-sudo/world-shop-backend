@@ -45,7 +45,7 @@ function decrypt(value) {
   return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 function makeClient(session = "") {
-  return new TelegramClient(new StringSession(session), API_ID, API_HASH, { connectionRetries: 3, requestRetries: 1, autoReconnect: true });
+  return new TelegramClient(new StringSession(session), API_ID, API_HASH, { connectionRetries: 5, requestRetries: 5, retryDelay: 1000, timeout: 30, autoReconnect: true });
 }
 async function saveAccount(client, user) {
   const accountId = crypto.randomUUID();
@@ -84,7 +84,9 @@ app.post("/v1/connect", (req, res) => {
     const client = makeClient("");
     entry.client = client;
     try {
+      entry.status = "connecting_to_telegram";
       await client.connect();
+      entry.status = "requesting_qr";
       const user = await client.signInUserWithQrCode({ apiId: API_ID, apiHash: API_HASH }, {
         qrCode: async code => {
           const url = "tg://login?token=" + code.token.toString("base64url");
@@ -123,7 +125,9 @@ app.post("/v1/connect/phone", async (req, res) => {
     const client = makeClient("");
     entry.client = client;
     try {
+      entry.status = "connecting_to_telegram";
       await client.connect();
+      entry.status = "requesting_phone_code";
       const sent = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phoneNumber);
       entry.phoneCodeHash = sent.phoneCodeHash;
       entry.status = "waiting_for_code";
